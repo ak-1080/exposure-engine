@@ -41,6 +41,31 @@ def decimal_to_pct_str(rate: float) -> str:
     return f"{rate * 100:.3f}%"
 
 
+def clamp(value: float, floor: float | None = None, cap: float | None = None) -> float:
+    """Clamp `value` to the inclusive band [floor, cap].
+
+    A `None` bound means "no bound on that side". Used to apply interest-rate
+    caps and floors to an index level:
+        clamp(index, floor, cap) = min(max(index, floor), cap)
+    """
+    if floor is not None and value < floor:
+        value = floor
+    if cap is not None and value > cap:
+        value = cap
+    return value
+
+
+def round_cents(amount: float) -> float:
+    """Round a dollar amount to the nearest cent.
+
+    Money is denominated in whole cents, so every dollar figure the engine
+    reports is rounded to 2 decimals. This also removes IEEE-754 floating-point
+    noise (e.g. 16000.000000000015 -> 16000.0) so outputs are exact and
+    reproducible — important for a financial tool whose numbers must reconcile.
+    """
+    return round(amount, 2)
+
+
 def format_usd(amount: float) -> str:
     """Render a dollar amount with thousands separators and 2 decimals."""
     return f"${amount:,.2f}"

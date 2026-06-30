@@ -8,8 +8,9 @@ every number is defensible.
 
 - **`exposure_engine/interest_rate.py`** — interest-rate exposure: the dollar
   impact of a rate move on a business's annual interest cost. Handles
-  floating-rate (fully exposed), fixed-rate (locked, $0 exposure), and
-  partial-horizon (pending reset) cases.
+  floating-rate (fully exposed), fixed-rate (locked, $0 exposure),
+  partial-horizon (pending reset), and **rate caps / floors** (collars on the
+  index, e.g. a SOFR cap or floor) cases.
 - **`exposure_engine/base.py`** — shared contract every exposure type returns:
   an `ExposureResult` carrying the headline dollar number **plus the full
   reasoning chain** that derived it.
@@ -33,6 +34,21 @@ the all-in rate by exactly 1pp. This is the *cash interest expense* sensitivity
 until maturity/refinancing. A pending reset is reflected by pro-rating the first
 year: the new rate only applies for `(12 − months_to_reset)` months. Full
 derivation and citations are in the module docstring.
+
+**Rate caps / floors.** When a loan has a cap or floor on the index (e.g. a
+SOFR cap struck at 4.00%, or a SOFR floor of 1.00%), only the change in the
+*clamped* index passes through to interest cost:
+
+```
+effective_ΔR = clamp(index + ΔR, floor, cap) − clamp(index, floor, cap)
+ΔInterest    = Principal × effective_ΔR
+```
+
+A cap absorbs part or all of an upward move once the strike is reached; a floor
+limits the saving on a rate cut. Because whether a strike binds depends on where
+the index sits today, the current index level (`index_rate`) is **required**
+when a cap/floor is supplied — the engine raises rather than guess. All dollar
+outputs are rounded to the nearest cent for exact, reconcilable figures.
 
 ## Quick start
 

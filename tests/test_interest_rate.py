@@ -206,6 +206,114 @@ def test_rate_cut_and_level_independence():
 
 
 # --------------------------------------------------------------------------- #
+# TEST 6: rate CAP partially absorbs an upward move.
+#   $8M IO bridge, SOFR 5.30% + 300bps, +0.75pp move, SOFR cap struck at 5.50%.
+#   Index would go 5.30% -> 6.05%, but the cap holds it at 5.50%, so only
+#   0.20% of the 0.75% passes through. $8M x 0.20% = $16,000 (vs $60,000 uncapped).
+# --------------------------------------------------------------------------- #
+
+def test_rate_cap_partially_absorbs_upward_move():
+    pos = DebtPosition(
+        principal=8_000_000, rate_type="floating",
+        index_rate=0.053, spread_bps=300,
+        index_cap=0.055,                 # SOFR cap, strike 5.50%
+        months_to_next_reset=0,
+    )
+    result = calculate_interest_rate_exposure(
+        pos, RateScenario(rate_shift_bps=75, label="+0.75 percentage point")
+    )
+    result.print_report()
+
+    # Cross-check against the uncapped exposure on the identical position.
+    uncapped = calculate_interest_rate_exposure(
+        DebtPosition(principal=8_000_000, rate_type="floating",
+                     index_rate=0.053, spread_bps=300, months_to_next_reset=0),
+        RateScenario(rate_shift_bps=75),
+    ).headline_dollar_impact
+    assert uncapped == 60_000.0
+
+    assert result.headline_dollar_impact == 16_000.0, (
+        f"Expected $16,000 with cap, got {result.headline_dollar_impact}"
+    )
+    _record(
+        "rate_cap_partial_absorb",
+        "$8M IO bridge, +0.75pp, SOFR cap 5.50%: cap absorbs 0.55%, $16K not $60K",
+        f"PASS -> capped ${result.headline_dollar_impact:,.0f} vs uncapped "
+        f"${uncapped:,.0f}",
+    )
+
+
+# --------------------------------------------------------------------------- #
+# TEST 7: a cap already at/below the current index fully neutralises the move.
+#   SOFR 4.00%, cap strike 4.00%, +0.75pp -> both clamp to 4.00% -> $0 exposure.
+# --------------------------------------------------------------------------- #
+
+def test_cap_already_binding_zeroes_exposure():
+    pos = DebtPosition(
+        principal=8_000_000, rate_type="floating",
+        index_rate=0.040, spread_bps=300,
+        index_cap=0.040,                 # strike already at the current index
+    )
+    result = calculate_interest_rate_exposure(pos, RateScenario(rate_shift_bps=75))
+    result.print_report()
+    assert result.headline_dollar_impact == 0.0, (
+        f"Cap already binding should give $0, got {result.headline_dollar_impact}"
+    )
+    _record(
+        "cap_already_binding",
+        "Cap strike already at the index: upward move fully neutralised -> $0",
+        f"PASS -> ${result.headline_dollar_impact:,.2f}",
+    )
+
+
+# --------------------------------------------------------------------------- #
+# TEST 8: a FLOOR limits the saving from a rate CUT.
+#   SOFR 1.20%, floor 1.00%, -0.75pp cut. Index would fall to 0.45% but the floor
+#   holds it at 1.00%, so the rate only drops 0.20%. $5M x -0.20% = -$10,000
+#   saving (vs -$37,500 without the floor).
+# --------------------------------------------------------------------------- #
+
+def test_floor_limits_saving_on_rate_cut():
+    pos = DebtPosition(
+        principal=5_000_000, rate_type="floating",
+        index_rate=0.012, spread_bps=300,
+        index_floor=0.010,               # SOFR floor 1.00%
+    )
+    result = calculate_interest_rate_exposure(
+        pos, RateScenario(rate_shift_bps=-75, label="-0.75 percentage point")
+    )
+    result.print_report()
+    assert result.headline_dollar_impact == -10_000.0, (
+        f"Expected -$10,000 saving with floor, got {result.headline_dollar_impact}"
+    )
+    _record(
+        "floor_limits_rate_cut",
+        "$5M, -0.75pp cut, SOFR floor 1.00%: floor caps the saving at -$10K not -$37.5K",
+        f"PASS -> ${result.headline_dollar_impact:,.0f} saving (floor absorbed 0.55%)",
+    )
+
+
+# --------------------------------------------------------------------------- #
+# TEST 9: supplying a cap/floor without the current index level is rejected.
+#   Caps/floors are level-dependent, so the engine must refuse to guess.
+# --------------------------------------------------------------------------- #
+
+def test_cap_without_index_level_is_rejected():
+    raised = False
+    try:
+        DebtPosition(principal=8_000_000, rate_type="floating",
+                     all_in_rate=0.083, index_cap=0.055)  # no index_rate
+    except ValueError:
+        raised = True
+    assert raised, "Expected ValueError when a cap is given without index_rate"
+    _record(
+        "cap_requires_index_level",
+        "Cap/floor without a current index level must raise (no silent guessing)",
+        "PASS -> ValueError raised as required",
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Script entry point: run every test, print a clean summary table.
 # --------------------------------------------------------------------------- #
 
@@ -216,6 +324,10 @@ def _run_all() -> int:
         test_partial_horizon_halves_first_year_impact,
         test_order_of_magnitude_vs_elasticity_model,
         test_rate_cut_and_level_independence,
+        test_rate_cap_partially_absorbs_upward_move,
+        test_cap_already_binding_zeroes_exposure,
+        test_floor_limits_saving_on_rate_cut,
+        test_cap_without_index_level_is_rejected,
     ]
     failures = 0
     for t in tests:
